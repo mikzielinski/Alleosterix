@@ -1,0 +1,21 @@
+{
+  "credentials": [
+    {
+      "publish": false,
+      "token": "",
+      "id": "ALX-EXAMPLE-0000",
+      "recipient": "Example Participant",
+      "title_pl": "Przykładowe szkolenie",
+      "title_en": "Example training",
+      "issued": "2026-11-26",
+      "start": "2026-11-23",
+      "end": "2026-11-25",
+      "hours": 24,
+      "status": "active",
+      "assets": {
+        "pl": {"pdf": "example_PL.pdf", "png": "example_PL.png"},
+        "en": {"pdf": "example_EN.pdf", "png": "example_EN.png"}
+      }
+    }
+  ]
+}
