@@ -1,0 +1,34 @@
+name = "alleosterix-credentials"
+main = "src/index.mjs"
+compatibility_date = "2026-12-22"
+workers_dev = false
+routes = [{ pattern = "credentials.alleosterix.pl", custom_domain = true }]
+preview_urls = false
+
+[assets]
+directory = "../docs/assets"
+binding = "ASSETS"
+run_worker_first = true
+
+[vars]
+PUBLIC_ORIGIN = "https://credentials.alleosterix.pl"
+ACCESS_TEAM = "https://YOUR-TEAM.cloudflareaccess.com"
+ACCESS_AUD = "YOUR_ACCESS_APPLICATION_AUD"
+ADMIN_EMAIL = "YOUR_ADMIN_EMAIL"
+MAIL_PROVIDER = "proton"
+SMTP_USER = "YOUR_SMTP_SENDER"
+# For optional Resend use MAIL_PROVIDER = "resend" and MAIL_FROM.
+ISSUER = "Alleosterix"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "alleosterix-credentials"
+database_id = "YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "alleosterix-credentials-private"
+
+[triggers]
+crons = ["0 3 * * *"]
