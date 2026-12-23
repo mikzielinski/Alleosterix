@@ -31,9 +31,19 @@ test('private certificate, OTP, consent, public file, withdrawal, expiry, admin 
   const me=await(await get('/api/me',cookie)).json();assert.equal(me.credential.public_slug,null);assert(!('email' in me.credential));assert.deepEqual(me.credential.skills,['REST APIs','<script>']);assert.equal(me.version,'publication-v2');assert(me.consent.includes('associated skills'));
   assert.equal((await get('/api/files/pl.pdf',cookie)).status,200);
   assert.equal((await post('/api/publish/start',{accepted:false,version:me.version},cookie)).status,400);
-  const pub=await(await post('/api/publish/start',{accepted:true,version:me.version},cookie)).json();assert.equal(mail.length,2);
+  const starts=await Promise.all([post('/api/publish/start',{accepted:true,version:me.version},cookie),post('/api/publish/start',{accepted:true,version:me.version},cookie)]);
+  assert.deepEqual(starts.map(r=>r.status),[200,200]);const [pub,duplicate]=await Promise.all(starts.map(r=>r.json()));
+  assert.equal(duplicate.challenge,pub.challenge);assert.equal(mail.length,2);assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM otp WHERE purpose='publish'").get().n,1);
+  // A retry arriving after the first response should also reuse the same code.
+  const retry=await(await post('/api/publish/start',{accepted:true,version:me.version},cookie)).json();assert.equal(retry.challenge,pub.challenge);assert.equal(mail.length,2);
   const other=await post('/api/publish/verify',{challenge:pub.challenge,code},'');assert.equal(other.status,401);
-  const publish=await post('/api/publish/verify',{challenge:pub.challenge,code:mail[1].text.match(/\b\d{6}\b/)[0]},cookie);assert.equal(publish.status,200);
+  // A deliberate resend after the cooldown is still possible.
+  sql.prepare('UPDATE otp SET expires=expires-61 WHERE id=?').run(pub.challenge);
+  const resend=await(await post('/api/publish/start',{accepted:true,version:me.version},cookie)).json();
+  assert.notEqual(resend.challenge,pub.challenge);assert.equal(mail.length,3);
+  assert.equal((await post('/api/publish/verify',{challenge:pub.challenge,code:mail[1].text.match(/\b\d{6}\b/)[0]},cookie)).status,401);
+  const publish=await post('/api/publish/verify',{challenge:resend.challenge,code:mail[2].text.match(/\b\d{6}\b/)[0]},cookie);assert.equal(publish.status,200);
+  assert.equal(mail.length,3);
   const url=(await publish.json()).url;const path=new URL(url).pathname;
   for(const f of ['qr.png','share-en.png','share-pl.png'])assert.equal((await get('/c/'+'0'.repeat(48)+'/'+f)).status,404);
   const page=await get(path);assert.equal(page.status,200);const markup=await page.text();assert(markup.includes('og:image'));assert(markup.includes('REST APIs'));assert(markup.includes('&lt;script&gt;'));assert(!markup.includes('<script>'));assert(markup.includes('data-copy'));assert(markup.includes('en.png'));
@@ -44,7 +54,7 @@ test('private certificate, OTP, consent, public file, withdrawal, expiry, admin 
   assert.equal((await post('/api/unpublish',{},cookie)).status,200);assert.equal((await get(path)).status,404);assert.equal((await get(path+'pl.pdf')).status,404);for(const f of ['qr.png','share-en.png','share-pl.png'])assert.equal((await get(path+f)).status,404);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM audit WHERE action='published'").get().n,1);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM audit WHERE action='withdrawn'").get().n,1);assert.equal(sql.prepare("SELECT count(DISTINCT document_hash) AS n FROM audit WHERE action IN ('published','withdrawn')").get().n,1);
-  const exp=await(await post('/api/login/start',{email:'fake@example.com',id:'ALX-TEST'})).json();sql.prepare('UPDATE otp SET expires=0 WHERE id=?').run(exp.challenge);assert.equal((await post('/api/login/verify',{challenge:exp.challenge,code:mail[2].text.match(/\b\d{6}\b/)[0]})).status,401);
+  const exp=await(await post('/api/login/start',{email:'fake@example.com',id:'ALX-TEST'})).json();sql.prepare('UPDATE otp SET expires=0 WHERE id=?').run(exp.challenge);assert.equal((await post('/api/login/verify',{challenge:exp.challenge,code:mail[3].text.match(/\b\d{6}\b/)[0]})).status,401);
  }finally{globalThis.fetch=old;sql.close()}
 });
 

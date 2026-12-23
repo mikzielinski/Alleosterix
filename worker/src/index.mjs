@@ -51,8 +51,26 @@ async function allowedRequest(env,request,identity,kind){
 }
 async function challenge(env,r,purpose,sessionHash=null){
  const id=randomHex(24),code=code6(),digest=await hmac(env.OTP_HMAC_KEY,id+':'+code),hash=purpose==='publish'?await docHash(r):null;
- await run(env,'INSERT INTO otp(id,credential_id,purpose,digest,session_hash,consent_version,document_hash,expires) VALUES(?,?,?,?,?,?,?,?)',id,r.id,purpose,digest,sessionHash,purpose==='publish'?VERSION:null,hash,now()+TEN);
+ if(purpose==='publish'){
+  // Claim the send atomically: a double click, retry or second tab in the same session
+  // must reuse the recent challenge rather than send a second code.
+  const t=now(),recent=t+TEN-60;
+  const match='credential_id=? AND purpose=? AND session_hash=? AND consent_version=? AND document_hash=? AND consumed=0 AND expires>?';
+  const params=[r.id,purpose,sessionHash,VERSION,hash,recent];
+  const claim=await run(env,'INSERT INTO otp(id,credential_id,purpose,digest,session_hash,consent_version,document_hash,expires) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM otp WHERE '+match+')',id,r.id,purpose,digest,sessionHash,VERSION,hash,t+TEN,...params);
+  if(claim.meta.changes!==1){
+   const existing=await read(env,'SELECT id FROM otp WHERE '+match+' ORDER BY expires DESC LIMIT 1',...params);
+   if(existing)return existing.id;
+   throw Error('Consent challenge changed; try again');
+  }
+ }else{
+  await run(env,'INSERT INTO otp(id,credential_id,purpose,digest,session_hash,consent_version,document_hash,expires) VALUES(?,?,?,?,?,?,?,?)',id,r.id,purpose,digest,sessionHash,null,hash,now()+TEN);
+ }
  try{await emailCode(env,r.email,code,purpose)}catch{await run(env,'UPDATE otp SET consumed=1 WHERE id=?',id);throw Error('Mail service unavailable')}
+ if(purpose==='publish'){
+  // Keep the previous code until delivery succeeds, then retire older challenges.
+  await run(env,'UPDATE otp SET consumed=1 WHERE credential_id=? AND purpose=? AND session_hash=? AND id<>? AND expires<=(SELECT expires FROM otp WHERE id=?)',r.id,purpose,sessionHash,id,id);
+ }
  return id;
 }
 async function verifyChallenge(env,id,code,purpose,scope=null){
@@ -156,6 +174,9 @@ async function handle(request,env){
   if(path==='/api/publish/start'&&request.method==='POST'){
    const {accepted,version}=await request.json();if(accepted!==true||version!==VERSION)return fail('Consent required');
    if(r.public_slug)return fail('Already published',409);
+   // Repeated requests for a recent challenge should not exhaust the resend quota.
+   const recent=await read(env,'SELECT id FROM otp WHERE credential_id=? AND purpose=? AND session_hash=? AND consent_version=? AND document_hash=? AND consumed=0 AND expires>? ORDER BY expires DESC LIMIT 1',r.id,'publish',r.session_hash,VERSION,await docHash(r),now()+TEN-60);
+   if(recent)return reply({challenge:recent.id});
    if(!await allowedRequest(env,request,r.id,'publish'))return fail('Try again later',429);
    return reply({challenge:await challenge(env,r,'publish',r.session_hash)});
   }
