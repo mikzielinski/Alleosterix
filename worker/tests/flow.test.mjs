@@ -59,3 +59,41 @@ test('private certificate, OTP, consent, public file, withdrawal, expiry, admin 
 });
 
 test('skills validation and deduplication',()=>{assert.deepEqual(parseSkills(' REST APIs; Postman; rest apis\nUiPath '),['REST APIs','Postman','UiPath']);assert.deepEqual(parseSkills(null),[]);assert.throws(()=>parseSkills('a'.repeat(81)));assert.throws(()=>parseSkills(Array.from({length:16},(_,i)=>'skill'+i).join(';')));});
+
+test('admin replaces private originals without altering identity or consent history',async()=>{
+ const sql=new DatabaseSync(':memory:');sql.exec(schema);
+ const wrap=(s,p=[])=>({bind(...p){return wrap(s,p)},first(){return Promise.resolve(sql.prepare(s).get(...p)||null)},run(){const r=sql.prepare(s).run(...p);return Promise.resolve({meta:{changes:Number(r.changes)}})},all(){return Promise.resolve({results:sql.prepare(s).all(...p)})}});
+ const DB={prepare:s=>wrap(s),async batch(statements){sql.exec('BEGIN');try{const results=[];for(const q of statements)results.push(await q.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
+ const objects=new Map([['old/private',new Uint8Array([1])]]);
+ const FILES={put:async(k,v)=>objects.set(k,v),delete:async(k)=>objects.delete(k)};
+ const env={DB,FILES,PUBLIC_ORIGIN:'https://credentials.example.com',OTP_HMAC_KEY:'test-secret-not-production-'.repeat(3),RESEND_API_KEY:'fake-test-key',MAIL_FROM:'sender@example.com',MAIL_PROVIDER:'resend',ACCESS_TEAM:'https://test-alleosterix.cloudflareaccess.com',ACCESS_AUD:'test-aud',ADMIN_EMAIL:'owner@example.com'};
+ const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+ const jwk=await crypto.subtle.exportKey('jwk',keys.publicKey);jwk.kid='test-key';
+ const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),now=Math.floor(Date.now()/1000);
+ const unsigned=encode({alg:'RS256',kid:jwk.kid})+'.'+encode({iss:env.ACCESS_TEAM,aud:[env.ACCESS_AUD],email:env.ADMIN_EMAIL,exp:now+3600,nbf:now-10});
+ const jwt=unsigned+'.'+Buffer.from(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keys.privateKey,new TextEncoder().encode(unsigned))).toString('base64url');
+ const oldFetch=globalThis.fetch;globalThis.fetch=async(url)=>{assert.equal(url,env.ACCESS_TEAM+'/cdn-cgi/access/certs');return Response.json({keys:[jwk]})};
+ const fields={id:'ALX-ORIGINAL',email:'fake@example.com',recipient:'Demo Participant',title_pl:'Przykład',title_en:'Example',hours:'24',start:'2026-01-01',end:'2026-01-02',issued:'2026-01-02',skills:'REST APIs'};
+ const assets=JSON.stringify({'pl.pdf':{key:'old/private',sha256:'old'}});
+ sql.prepare('INSERT INTO credentials(id,email,recipient,title_pl,title_en,hours,start,end,issued,status,assets,created,skills) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...Object.values(fields).slice(0,9),'issued',assets,123,JSON.stringify(['REST APIs']));
+ sql.prepare("INSERT INTO otp(id,credential_id,purpose,digest,expires) VALUES('pending','ALX-ORIGINAL','publish','test',9999999999),('login','ALX-ORIGINAL','login','test',9999999999)").run();
+ const form=(changes={})=>{const f=new FormData();for(const [k,v] of Object.entries({...fields,...changes}))f.set(k,v);for(const l of ['pl','en']){f.set(l+'.pdf',new Blob(['%PDF-1.4 '+l]),l+'.pdf');f.set(l+'.png',new Blob([new Uint8Array([137,80,78,71,13,10,26,10,1])]),l+'.png')}return f};
+ const post=(path,f,token=jwt)=>worker.fetch(new Request(env.PUBLIC_ORIGIN+'/api/admin/'+path,{method:'POST',headers:{Origin:env.PUBLIC_ORIGIN,'Cf-Access-Jwt-Assertion':token},body:f}),env);
+ const row=()=>sql.prepare('SELECT * FROM credentials').get();
+ try{
+  const before=row();assert.equal((await post('replace-originals',form(),'' )).status,403);
+  assert.equal((await post('create',form())).status,409);
+  assert.equal((await post('replace-originals',form({recipient:'Wrong'}))).status,409);
+  const incomplete=form();incomplete.delete('en.png');assert.equal((await post('replace-originals',incomplete)).status,400);
+  assert.equal(objects.size,1);assert.deepEqual(row(),before);
+  const r=await post('replace-originals',form());assert.equal(r.status,200);assert.equal((await r.json()).replaced,true);
+  const after=row();assert.deepEqual({...after,assets:before.assets},{...before});assert.equal(objects.size,5);assert(objects.has('old/private'));
+  for(const entry of Object.values(JSON.parse(after.assets)))assert.equal(await sha256(objects.get(entry.key)),entry.sha256);
+  const audit=sql.prepare('SELECT * FROM audit').all();assert.equal(audit.length,1);assert.equal(audit[0].action,'originals_replaced');assert.equal(audit[0].actor,env.ADMIN_EMAIL);assert.match(audit[0].document_hash,/^[a-f0-9]{64}$/);
+  assert.equal(sql.prepare("SELECT consumed FROM otp WHERE id='pending'").get().consumed,1);assert.equal(sql.prepare("SELECT consumed FROM otp WHERE id='login'").get().consumed,0);
+  sql.exec("UPDATE credentials SET public_slug='public'");assert.equal((await post('replace-originals',form())).status,409);
+  sql.exec("UPDATE credentials SET public_slug=NULL,status='revoked'");assert.equal((await post('replace-originals',form())).status,409);
+  sql.exec("UPDATE credentials SET status='issued'; INSERT INTO audit(id,credential_id,action,actor,at) VALUES('past','ALX-ORIGINAL','published','recipient',2)");assert.equal((await post('replace-originals',form())).status,409);
+  assert.equal(objects.size,5);
+ }finally{globalThis.fetch=oldFetch;sql.close()}
+});

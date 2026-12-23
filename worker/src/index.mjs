@@ -108,16 +108,31 @@ async function admin(request,env,url){
   return reply({items:items.slice(0,50),next_offset:items.length>50?offset+50:null});
  }
  if(request.method!=='POST'||!isOrigin(request,env))return fail('Forbidden',403);
- if(path==='/api/admin/create'){
+ if(path==='/api/admin/create'||path==='/api/admin/replace-originals'){
+  const replace=path.endsWith('/replace-originals');
   const f=await request.formData();
   const id=String(f.get('id')||'').trim()||'ALX-'+new Date().getUTCFullYear()+'-'+randomHex(6).toUpperCase();
   const email=cleanEmail(f.get('email')),recipient=String(f.get('recipient')||'').trim(),title_pl=String(f.get('title_pl')||'').trim(),title_en=String(f.get('title_en')||'').trim(),hours=Number(f.get('hours')),start=String(f.get('start')||''),end=String(f.get('end')||''),issued=String(f.get('issued')||'');
   if(!validId(id)||!validEmail(email)||!recipient||recipient.length>150||!title_pl||title_pl.length>260||!title_en||title_en.length>260||!Number.isFinite(hours)||hours<=0||hours>10000||![start,end,issued].every(s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s)||start>end||end>issued)return fail('Invalid certificate fields');
-  if(await read(env,'SELECT id FROM credentials WHERE id=?',id))return fail('Certificate ID already exists',409);
+  const existing=await read(env,'SELECT * FROM credentials WHERE id=?',id);
+  if(!replace&&existing)return fail('Certificate ID already exists',409);
+  if(replace&&(!existing||existing.status!=='issued'||existing.public_slug||await read(env,"SELECT id FROM audit WHERE credential_id=? AND action='published' LIMIT 1",id)))return fail('Only active, never-published certificates may be replaced',409);
   let skills;try{skills=JSON.stringify(parseSkills(f.get('skills')))}catch(e){return fail(e.message)}
+  if(replace&&[email,recipient,title_pl,title_en,hours,start,end,issued,skills].some((v,i)=>v!==[existing.email,existing.recipient,existing.title_pl,existing.title_en,existing.hours,existing.start,existing.end,existing.issued,existing.skills][i]))return fail('CSV metadata does not match existing certificate',409);
   const files={};for(const name of ASSET_NAMES){const file=f.get(name);if(!file||typeof file==='string'||file.size<8||file.size>10*1024*1024)return fail('Provide all 4 original assets, max 10 MB each');const bytes=await file.arrayBuffer();const b=new Uint8Array(bytes);const pdf=name.endsWith('.pdf');if(pdf?new TextDecoder().decode(b.slice(0,5))!=='%PDF-':![137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v))return fail('Invalid asset: '+name);files[name]={bytes,type:pdf?'application/pdf':'image/png',hash:await sha256(bytes)}}
   const assets={},version=randomHex(16);try{
    for(const [name,v] of Object.entries(files)){const key='credentials/'+id+'/'+version+'/'+name;await env.FILES.put(key,v.bytes,{httpMetadata:{contentType:v.type}});assets[name]={key,sha256:v.hash};}
+   if(replace){
+    const next=JSON.stringify(assets),hash=await docHash({...existing,assets:next});
+    const result=await env.DB.batch([
+     query(env,"UPDATE credentials SET assets=? WHERE id=? AND status='issued' AND public_slug IS NULL AND assets=? AND NOT EXISTS (SELECT 1 FROM audit WHERE credential_id=? AND action='published')",next,id,existing.assets,id),
+     query(env,"INSERT INTO audit(id,credential_id,action,actor,at,document_hash) SELECT ?,id,'originals_replaced',?,?,? FROM credentials WHERE id=? AND assets=?",randomHex(24),identity,now(),hash,id,next),
+     query(env,"UPDATE otp SET consumed=1 WHERE credential_id=? AND purpose='publish' AND EXISTS (SELECT 1 FROM credentials WHERE id=? AND assets=?)",id,id,next)
+    ]);
+    if(result[0].meta.changes!==1){await Promise.all(Object.values(assets).map(a=>env.FILES.delete(a.key)));return fail('Certificate changed; retry after checking status',409)}
+    // Keep previous R2 versions for recovery and never change recipient or original ID.
+    return reply({id,status:'issued',replaced:true});
+   }
    await env.DB.batch([query(env,'INSERT INTO credentials(id,email,recipient,title_pl,title_en,hours,start,end,issued,status,assets,created,skills) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',id,email,recipient,title_pl,title_en,hours,start,end,issued,'issued',JSON.stringify(assets),now(),skills),event(env,id,'issued',identity)]);
   }catch(e){try{await Promise.all(Object.values(assets).map(a=>env.FILES.delete(a.key)))}catch{}throw e;}
   return reply({id,status:'issued'},201);
