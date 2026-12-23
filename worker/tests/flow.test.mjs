@@ -35,9 +35,13 @@ test('private certificate, OTP, consent, public file, withdrawal, expiry, admin 
   const other=await post('/api/publish/verify',{challenge:pub.challenge,code},'');assert.equal(other.status,401);
   const publish=await post('/api/publish/verify',{challenge:pub.challenge,code:mail[1].text.match(/\b\d{6}\b/)[0]},cookie);assert.equal(publish.status,200);
   const url=(await publish.json()).url;const path=new URL(url).pathname;
+  for(const f of ['qr.png','share-en.png','share-pl.png'])assert.equal((await get('/c/'+'0'.repeat(48)+'/'+f)).status,404);
   const page=await get(path);assert.equal(page.status,200);const markup=await page.text();assert(markup.includes('og:image'));assert(markup.includes('REST APIs'));assert(markup.includes('&lt;script&gt;'));assert(!markup.includes('<script>'));assert(markup.includes('data-copy'));assert(markup.includes('en.png'));
+  assert(markup.includes('share-pl.png'));assert(markup.includes('lang="pl"'));assert(markup.includes('Kopiuj wszystkie umiejętności'));assert(markup.includes('Kopiuj treść posta (PL)'));
+  env.LINKEDIN_COMPANY_ID='123456';const en=await(await get(path+'?lang=en')).text();assert(en.includes('lang="en"'));assert(en.includes('share-en.png'));assert(en.includes('organizationId=123456'));assert(!en.includes('organizationName='));
+  for(const [f,w,h] of [['qr.png',360,360],['share-pl.png',1200,630],['share-en.png',1200,630]]){const image=await get(path+f);assert.equal(image.status,200);assert.equal(image.headers.get('Content-Type'),'image/png');assert.equal(image.headers.get('Cache-Control'),'no-store');const bytes=await image.arrayBuffer(),dv=new DataView(bytes);assert.equal(dv.getUint32(0),0x89504e47);assert.equal(dv.getUint32(16),w);assert.equal(dv.getUint32(20),h)}
   assert.equal(await sha256(await(await get(path+'pl.pdf')).arrayBuffer()),hash);
-  assert.equal((await post('/api/unpublish',{},cookie)).status,200);assert.equal((await get(path)).status,404);assert.equal((await get(path+'pl.pdf')).status,404);
+  assert.equal((await post('/api/unpublish',{},cookie)).status,200);assert.equal((await get(path)).status,404);assert.equal((await get(path+'pl.pdf')).status,404);for(const f of ['qr.png','share-en.png','share-pl.png'])assert.equal((await get(path+f)).status,404);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM audit WHERE action='published'").get().n,1);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM audit WHERE action='withdrawn'").get().n,1);assert.equal(sql.prepare("SELECT count(DISTINCT document_hash) AS n FROM audit WHERE action IN ('published','withdrawn')").get().n,1);
   const exp=await(await post('/api/login/start',{email:'fake@example.com',id:'ALX-TEST'})).json();sql.prepare('UPDATE otp SET expires=0 WHERE id=?').run(exp.challenge);assert.equal((await post('/api/login/verify',{challenge:exp.challenge,code:mail[2].text.match(/\b\d{6}\b/)[0]})).status,401);

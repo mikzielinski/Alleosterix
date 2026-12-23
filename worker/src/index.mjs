@@ -1,4 +1,5 @@
 import {randomHex,sha256,hmac,code6,equal,adminIdentity} from './security.mjs';
+import {socialImage,qrImage} from './social.mjs';
 import {emailCode} from './mail.mjs';
 import {page,publicPage,clientJS,publicJS,adminJS,adminPage,portalPage} from './ui.mjs';
 
@@ -121,10 +122,15 @@ async function handle(request,env){
  if(path==='/'||path==='/certificates/'||path==='/certificates')return html(portalPage());
  if(path==='/client.js')return js(clientJS);
  if(path==='/public.js')return js(publicJS);
- const publicMatch=path.match(/^\/c\/([a-f0-9]{48})\/(?:((?:pl|en)\.(?:png|pdf)))?$/);
+ const publicMatch=path.match(/^\/c\/([a-f0-9]{48})\/(?:((?:pl|en)\.(?:png|pdf)|share-(?:pl|en)\.png|qr\.png))?$/);
  if(publicMatch&&request.method==='GET'){
   const r=await read(env,'SELECT * FROM credentials WHERE public_slug=? AND status=?',publicMatch[1],'issued');if(!r)return html(page('Unavailable','<h1>Certyfikat niepubliczny lub niedostępny</h1>'),404);
-  return publicMatch[2]?serveAsset(env,r,publicMatch[2],true):html(publicPage(r,env.PUBLIC_ORIGIN));
+  const name=publicMatch[2],link=env.PUBLIC_ORIGIN+'/c/'+r.public_slug+'/';
+  if(name==='qr.png'||name?.startsWith('share-')){
+   const bytes=name==='qr.png'?await qrImage(link):await socialImage(r,link,name.includes('-pl')?'pl':'en');
+   return new Response(bytes,{headers:{...safeHeaders,'Content-Type':'image/png','Content-Length':String(bytes.length),'Content-Disposition':'inline; filename="'+r.id+'_'+name+'"','X-Robots-Tag':'noindex, nofollow'}});
+  }
+  return name?serveAsset(env,r,name,true):html(publicPage(r,env.PUBLIC_ORIGIN,url.searchParams.get('lang')==='en'?'en':'pl',env.LINKEDIN_COMPANY_ID));
  }
  if(path.startsWith('/api/')){
   if(request.method==='POST'&&!isOrigin(request,env))return fail('Forbidden',403);

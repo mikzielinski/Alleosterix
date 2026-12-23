@@ -90,3 +90,26 @@ All imported records are private until the recipient explicitly publishes them.
 Never commit the CSV (including personal emails) or original certificate files.
 
 The admin registry includes a private audit timeline (Europe/Warsaw display, UTC in details), with 50 events per page and stored consent version, text and document hash. The audit records are unchanged.
+
+### Upgrade: sharing cards, QR and LinkedIn branding
+
+Published certificates now have PL/EN views, a 1200×630 PNG social preview,
+a downloadable verification QR and suggested posts in both languages.
+Original PDF/PNG files remain unchanged. Social images and QR codes are
+generated on demand by the Worker with no third-party service; they are
+available only while the certificate is published and active.
+Withdrawal still cannot remove an external cached preview or downloaded copy.
+No new migration or Worker secret is required for this upgrade.
+
+For the LinkedIn issuer logo, add the existing Alleosterix LinkedIn Page's
+**numeric company ID** (not its vanity slug) to your local `worker/wrangler.toml`
+under `[vars]`:
+
+```toml
+LINKEDIN_COMPANY_ID = "123456789" # replace example with the actual Page ID
+```
+
+If absent, the add-to-profile link continues to send the plain issuer name.
+LinkedIn may change its form prefilling behavior; skills and media are manual.
+The copy controls and downloadable images remain available even if prefilling fails.
+Redeploy with `npx wrangler@latest deploy` in the worker directory.

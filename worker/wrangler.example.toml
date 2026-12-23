@@ -19,6 +19,7 @@ MAIL_PROVIDER = "proton"
 SMTP_USER = "YOUR_SMTP_SENDER"
 # For optional Resend use MAIL_PROVIDER = "resend" and MAIL_FROM.
 ISSUER = "Alleosterix"
+# LINKEDIN_COMPANY_ID = "123456789" # actual numeric LinkedIn Page ID
 
 [[d1_databases]]
 binding = "DB"
