@@ -41,7 +41,7 @@ export function adminPage(){return page('Administrator',`<p class="eyebrow">Alle
 <label>Tytuł PL<input name="title_pl" required maxlength="260"></label><label>Title EN<input name="title_en" required maxlength="260"></label>
 <label>Od<input type="date" name="start" required></label><label>Do<input type="date" name="end" required></label><label>Data wydania<input type="date" name="issued" required></label>
 </div><label>Umiejętności / Skills (opcjonalnie, oddziel średnikiem)<textarea name="skills" rows="3" maxlength="1200" placeholder="REST APIs; Postman; UiPath"></textarea></label><p class="note">Maks. 15 umiejętności, każda do 80 znaków. Pojawią się na stronie po zgodzie uczestnika.</p><fieldset><legend>Dokumenty</legend><label><input type="radio" name="mode" value="generate" checked> Wygeneruj z szablonu Alleosterix</label><label><input type="radio" name="mode" value="import"> Importuj istniejące PDF i PNG (bez modyfikacji)</label><div id="originals" hidden>${['pl.pdf','pl.png','en.pdf','en.png'].map(n=>'<label>'+n+'<input type="file" name="'+n+'" accept="'+(n.endsWith('pdf')?'application/pdf':'image/png')+'"></label>').join('')}</div><label>Opcjonalny obraz podpisu (wyłącznie przy generowaniu)<input type="file" name="signature" accept="image/png,image/jpeg"></label></fieldset>
-<div class="actions"><button class="button primary">Wystaw prywatny certyfikat</button></div><p id="issue-status" class="note" role="status"></p></form></section><section class="panel"><h2>Import CSV</h2><p class="note">Kolumny: id,email,recipient,title_pl,title_en,hours,start,end,issued,skills (UTF-8, przecinek; skills opcjonalne, średnik między nazwami). Automatyczne generowanie grafiki; istniejące oryginały importuj indywidualnie.</p><form id="bulk"><label>Plik CSV<input type="file" name="csv" accept=".csv,text/csv" required></label><div class="actions"><button class="button primary">Wystaw zbiorczo</button></div><p id="bulk-status" class="note" role="status"></p></form></section><section class="panel"><h2>Import oryginałów</h2><p class="note">CSV jak wyżej + folder z rozpakowanymi plikami o nazwach ID_PL.pdf, ID_PL.png, ID_EN.pdf, ID_EN.png. Oryginały nie są modyfikowane ani automatycznie publikowane.</p><form id="bulk-originals"><label>Plik CSV<input type="file" name="csv" accept=".csv,text/csv" required></label><label>Folder z oryginałami<input type="file" name="files" webkitdirectory multiple required></label><div class="actions"><button class="button primary">Importuj prywatne oryginały</button></div><p id="original-status" class="note" role="status"></p></form></section><section class="panel"><h2>Rejestr</h2><p id="list-status" class="note" role="status"></p><div id="records"></div></section><section class="panel" id="audit-panel" hidden><h2>Historia zgód</h2><div id="audit"></div></section>`,'/admin/client.js')}
+<div class="actions"><button class="button primary">Wystaw prywatny certyfikat</button></div><p id="issue-status" class="note" role="status"></p></form></section><section class="panel"><h2>Import CSV</h2><p class="note">Kolumny: id,email,recipient,title_pl,title_en,hours,start,end,issued,skills (UTF-8, przecinek; skills opcjonalne, średnik między nazwami). Automatyczne generowanie grafiki; istniejące oryginały importuj indywidualnie.</p><form id="bulk"><label>Plik CSV<input type="file" name="csv" accept=".csv,text/csv" required></label><div class="actions"><button class="button primary">Wystaw zbiorczo</button></div><p id="bulk-status" class="note" role="status"></p></form></section><section class="panel"><h2>Import oryginałów</h2><p class="note">CSV jak wyżej + folder z rozpakowanymi plikami o nazwach ID_PL.pdf, ID_PL.png, ID_EN.pdf, ID_EN.png. Oryginały nie są modyfikowane ani automatycznie publikowane.</p><form id="bulk-originals"><label>Plik CSV<input type="file" name="csv" accept=".csv,text/csv" required></label><label>Folder z oryginałami<input type="file" name="files" webkitdirectory multiple required></label><div class="actions"><button class="button primary">Importuj prywatne oryginały</button></div><p id="original-status" class="note" role="status"></p></form></section><section class="panel register-panel"><h2>Rejestr certyfikatów</h2><p id="list-status" class="note" role="status"></p><div id="records"></div></section><section class="panel audit-panel" id="audit-panel" aria-labelledby="audit-title" hidden><div class="audit-header"><div><h2 id="audit-title" tabindex="-1">Historia certyfikatu</h2><p id="audit-context" class="note"></p></div><button type="button" class="button secondary" id="audit-close">Zamknij</button></div><div class="audit-overview"><div><span class="note">Numer certyfikatu</span><strong id="audit-id"></strong></div><div><span class="note">Aktualny status</span><div id="audit-state"></div></div></div><p class="note" id="audit-status" role="status"></p><ol id="audit" class="audit-timeline"></ol><button type="button" class="button secondary" id="audit-more" hidden>Pokaż starsze zdarzenia</button></section>`,'/admin/client.js')}
 export const adminJS=String.raw`
 const $=s=>document.querySelector(s),text=(s,t)=>$(s).textContent=t;
 async function api(path,data){const options=data===undefined?{}:{method:'POST',headers:data instanceof FormData?{}:{'Content-Type':'application/json'},body:data instanceof FormData?data:JSON.stringify(data)};const r=await fetch('/api/admin/'+path,options);const d=await r.json();if(!r.ok)throw Error(d.error||'Operation failed');return d}
@@ -75,5 +75,59 @@ $('#bulk-originals').addEventListener('submit',async ev=>{ev.preventDefault();co
  text('#original-status','Zaimportowano '+done+'; błędy: '+(errors.join('; ')||'brak'));await list()
  }catch(e){text('#original-status',e.message)}finally{b.disabled=false}});
 function button(label,fn){const b=document.createElement('button');b.className='button secondary';b.textContent=label;b.onclick=fn;return b}
-async function list(){try{const {items}=await api('list');const container=$('#records');container.replaceChildren();for(const r of items){const d=document.createElement('article');d.className='record';const p=document.createElement('p');p.textContent=r.id+' · '+r.recipient+' · '+r.status+(r.public_slug?' · Published':' · Private');if(r.skills){const skills=JSON.parse(r.skills);if(skills.length)p.textContent+=' · '+skills.join(' · ')}d.append(p,button('Historia',async()=>{try{const d=await api('audit?id='+encodeURIComponent(r.id));$('#audit-panel').hidden=false;$('#audit').replaceChildren(...d.items.map(a=>{const p=document.createElement('p');p.textContent=new Date(a.at*1000).toISOString()+' · '+a.action+' · '+a.actor+(a.consent_version?' · '+a.consent_version:'');return p}))}catch(e){text('#list-status',e.message)}}));if(r.status==='issued')d.append(button('Unieważnij',async()=>{if(confirm('Unieważnić '+r.id+'?')){try{await api('revoke',{id:r.id});await list()}catch(e){text('#list-status',e.message)}}}));container.append(d)}text('#list-status',items.length+' certyfikatów')}catch(e){text('#list-status',e.message)}}
+function element(tag,cls,value){const el=document.createElement(tag);if(cls)el.className=cls;if(value!==undefined)el.textContent=value;return el}
+function stateBadge(r){const label=r.status==='revoked'?'Unieważniony':r.status==='draft'?'Szkic':r.status==='issued'?'Aktywny':r.status;return element('span','registry-badge '+(r.status==='revoked'?'danger':r.status==='issued'?'success':'neutral'),label)}
+function visibilityBadge(r){return element('span','registry-badge '+(r.public_slug?'success':'neutral'),r.public_slug?'Publiczny':'Prywatny')}
+let activeAudit=null,auditSequence=0,auditOffset=null,auditTrigger=null;
+const auditEvents={
+ issued:{label:'Wystawiono certyfikat',description:'Utworzono prywatny certyfikat.',tone:'neutral',symbol:'+'},
+ published:{label:'Udzielono zgody na publikację',description:'Certyfikat udostępniono publicznie po potwierdzeniu zgody.',tone:'success',symbol:'✓'},
+ withdrawn:{label:'Wycofano zgodę',description:'Wyłączono publiczny dostęp do certyfikatu.',tone:'warning',symbol:'−'},
+ revoked:{label:'Unieważniono certyfikat',description:'Certyfikat utracił ważność, a publiczny dostęp został wyłączony.',tone:'danger',symbol:'×'}
+};
+const auditDate=new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function auditDetail(dl,label,value){dl.append(element('dt','',label),element('dd','',value))}
+function auditEntry(a){
+ const info=Object.hasOwn(auditEvents,a.action)?auditEvents[a.action]:{label:String(a.action),description:'',tone:'neutral',symbol:'•'};
+ const li=element('li','audit-entry '+info.tone),marker=element('span','audit-marker',info.symbol);marker.setAttribute('aria-hidden','true');
+ const card=element('article','audit-card'),top=element('div','audit-event-top'),time=element('time','audit-time',auditDate.format(new Date(a.at*1000)));
+ time.dateTime=new Date(a.at*1000).toISOString();top.append(element('h3','',info.label),time);card.append(top);
+ if(info.description)card.append(element('p','audit-description',info.description));
+ const actor=String(a.actor||'');const role=actor.startsWith('recipient:')?'Uczestnik':actor.includes('@')?'Administrator':'Wykonawca';
+ const actorLine=element('p','audit-actor');actorLine.append(element('strong','',role+': '),document.createTextNode(actor.startsWith('recipient:')?(activeAudit?.recipient||actor):actor||'Nie zapisano'));card.append(actorLine);
+ const detail=element('details','audit-detail'),summary=element('summary','',a.consent_version||a.consent_text?'Szczegóły zgody i audytu':'Szczegóły audytu'),dl=element('dl','audit-fields');
+ auditDetail(dl,'Zdarzenie systemowe',a.action);auditDetail(dl,'Identyfikator wykonawcy',actor||'—');auditDetail(dl,'Znacznik czasu UTC',time.dateTime);
+ if(a.consent_version)auditDetail(dl,'Wersja zgody',a.consent_version);
+ if(a.document_hash)auditDetail(dl,'Skrót dokumentu SHA-256',a.document_hash);
+ if(a.consent_text)auditDetail(dl,'Zapisana treść zgody',a.consent_text);
+ detail.append(summary,dl);card.append(detail);li.append(marker,card);return li
+}
+async function loadAuditPage(seq,offset){
+ const more=$('#audit-more');more.disabled=true;text('#audit-status','Wczytywanie historii…');
+ try{const data=await api('audit?id='+encodeURIComponent(activeAudit.id)+'&offset='+offset);if(seq!==auditSequence)return;
+ const items=data.items||[];$('#audit').append(...items.map(auditEntry));auditOffset=data.next_offset??null;more.textContent='Pokaż starsze zdarzenia';more.hidden=auditOffset===null;
+ const n=$('#audit').children.length;text('#audit-status',n?(auditOffset===null?'Wszystkie zdarzenia: ':'Wyświetlono zdarzenia: ')+n+' · czas polski (Europe/Warsaw)':'Brak zapisanych zdarzeń.');
+ }catch(e){if(seq===auditSequence){text('#audit-status','Nie udało się wczytać historii: '+e.message);auditOffset=offset;more.textContent='Spróbuj ponownie';more.hidden=false}}
+ finally{if(seq===auditSequence)more.disabled=false}
+}
+function selectAudit(r,trigger){
+ if(auditTrigger)auditTrigger.setAttribute('aria-expanded','false');auditTrigger=trigger;trigger?.setAttribute('aria-expanded','true');
+ activeAudit=r;auditOffset=0;const seq=++auditSequence;
+ $('#audit-panel').hidden=false;text('#audit-context',r.recipient+' · '+r.title_pl);text('#audit-id',r.id);$('#audit-state').replaceChildren(stateBadge(r),visibilityBadge(r));$('#audit').replaceChildren();$('#audit-more').hidden=true;$('#audit-more').textContent='Pokaż starsze zdarzenia';
+ $('#audit-title').focus({preventScroll:true});$('#audit-panel').scrollIntoView({block:'start'});loadAuditPage(seq,0)
+}
+$('#audit-close').addEventListener('click',()=>{auditSequence++;activeAudit=null;$('#audit-panel').hidden=true;auditTrigger?.setAttribute('aria-expanded','false');if(auditTrigger?.isConnected)auditTrigger.focus();auditTrigger=null});
+$('#audit-more').addEventListener('click',()=>{if(activeAudit&&auditOffset!==null){$('#audit-more').textContent='Pokaż starsze zdarzenia';loadAuditPage(auditSequence,auditOffset)}});
+async function list(){
+ try{const {items}=await api('list');const container=$('#records');container.replaceChildren();let selected=null,selectedButton=null;
+ for(const r of items){const d=element('article','record registry-record'),main=element('div','registry-main'),heading=element('h3','',r.recipient),meta=element('p','registry-id',r.id+' · '+r.issued),title=element('p','registry-course',r.title_pl),tags=element('div','registry-tags');tags.append(stateBadge(r),visibilityBadge(r));main.append(heading,meta,title,tags);
+ const actions=element('div','registry-actions'),history=button('Historia',()=>selectAudit(r,history));history.setAttribute('aria-controls','audit-panel');history.setAttribute('aria-expanded','false');actions.append(history);
+ if(r.status==='issued'){const revoke=button('Unieważnij',async()=>{if(confirm('Unieważnić '+r.id+'?')){try{revoke.disabled=true;await api('revoke',{id:r.id});await list()}catch(e){text('#list-status',e.message)}finally{revoke.disabled=false}}});revoke.classList.add('registry-revoke');actions.append(revoke)}
+ if(activeAudit?.id===r.id){selected=r;selectedButton=history;history.setAttribute('aria-expanded','true')}
+ d.append(main,actions);container.append(d)}
+ text('#list-status',items.length+' certyfikatów');
+ if(activeAudit&&selected){activeAudit=selected;auditTrigger=selectedButton;$('#audit-state').replaceChildren(stateBadge(selected),visibilityBadge(selected));$('#audit').replaceChildren();$('#audit-more').hidden=true;loadAuditPage(++auditSequence,0)}
+ else if(activeAudit){auditSequence++;activeAudit=null;$('#audit-panel').hidden=true}
+ }catch(e){text('#list-status',e.message)}
+}
 list();`;

@@ -63,7 +63,7 @@ third-party copies/downloads or social network caches.
 ### Local tests
 
 ```sh
-node --test worker/tests/flow.test.mjs
+node --test worker/tests/*.test.mjs
 ```
 
 Tests use mock email/Access/storage and local SQLite; they don't send real mail or deploy.
@@ -88,3 +88,5 @@ Use the separate "Import oryginałów" form with the same CSV columns and a dire
 of original `ID_PL.pdf`, `ID_PL.png`, `ID_EN.pdf`, `ID_EN.png` files.
 All imported records are private until the recipient explicitly publishes them.
 Never commit the CSV (including personal emails) or original certificate files.
+
+The admin registry includes a private audit timeline (Europe/Warsaw display, UTC in details), with 50 events per page and stored consent version, text and document hash. The audit records are unchanged.

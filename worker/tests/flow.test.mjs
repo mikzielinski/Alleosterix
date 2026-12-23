@@ -21,6 +21,7 @@ test('private certificate, OTP, consent, public file, withdrawal, expiry, admin 
  const post=(path,body,cookie='',origin=env.PUBLIC_ORIGIN)=>worker.fetch(new Request(env.PUBLIC_ORIGIN+path,{method:'POST',headers:{'Content-Type':'application/json','Origin':origin,Cookie:cookie,'cf-connecting-ip':'127.0.0.1'},body:JSON.stringify(body)}),env);
  try{
   assert.equal((await get('/api/admin/list')).status,403);
+  assert.equal((await get('/api/admin/audit?id=ALX-TEST')).status,403);
   assert.equal((await get('/api/me')).status,401);
   assert.equal((await post('/api/login/start',{email:'fake@example.com',id:'ALX-TEST'},'','https://evil.example')).status,403);
   const missing=await (await post('/api/login/start',{email:'wrong@example.com',id:'ALX-TEST'})).json();assert.match(missing.challenge,/^[a-f0-9]{48}$/);assert.equal(mail.length,0);

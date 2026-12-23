@@ -84,7 +84,9 @@ async function admin(request,env,url){
  }
  if(path==='/api/admin/audit'&&request.method==='GET'){
   const id=url.searchParams.get('id');if(!validId(id))return fail('Invalid certificate');
-  return reply({items:await all(env,'SELECT action,actor,at,consent_version,document_hash,consent_text FROM audit WHERE credential_id=? ORDER BY at DESC LIMIT 100',id)});
+  const offsetRaw=url.searchParams.get('offset')||'0';if(!/^\d{1,7}$/.test(offsetRaw))return fail('Invalid offset');const offset=Number(offsetRaw);
+  const items=await all(env,'SELECT action,actor,at,consent_version,document_hash,consent_text FROM audit WHERE credential_id=? ORDER BY at DESC,rowid DESC LIMIT 51 OFFSET ?',id,offset);
+  return reply({items:items.slice(0,50),next_offset:items.length>50?offset+50:null});
  }
  if(request.method!=='POST'||!isOrigin(request,env))return fail('Forbidden',403);
  if(path==='/api/admin/create'){
