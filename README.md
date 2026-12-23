@@ -67,3 +67,24 @@ node --test worker/tests/flow.test.mjs
 ```
 
 Tests use mock email/Access/storage and local SQLite; they don't send real mail or deploy.
+
+### Upgrade: LinkedIn skills and original-file batch imports
+
+For an existing deployment, keep the current local wrangler.toml and secrets. Apply
+D1 migrations **before** deploying the updated Worker:
+
+```sh
+cd worker
+npx wrangler@latest d1 migrations apply alleosterix-credentials --remote
+npx wrangler@latest deploy
+```
+
+The optional `skills` field accepts semicolon-separated names (max. 15).
+New publication consent covers skills as well as certificate assets. Existing
+certificates keep their previous consent and have an empty skills list.
+LinkedIn's add-certificate link does not prefill skills or multimedia: the public
+certificate page supplies individual skill-copy buttons, PNG download and image URL.
+Use the separate "Import oryginałów" form with the same CSV columns and a directory
+of original `ID_PL.pdf`, `ID_PL.png`, `ID_EN.pdf`, `ID_EN.png` files.
+All imported records are private until the recipient explicitly publishes them.
+Never commit the CSV (including personal emails) or original certificate files.

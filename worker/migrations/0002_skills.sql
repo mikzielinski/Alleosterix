@@ -1,0 +1,1 @@
+ALTER TABLE credentials ADD COLUMN skills TEXT NOT NULL DEFAULT '[]';

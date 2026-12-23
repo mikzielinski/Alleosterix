@@ -1,9 +1,9 @@
 import {randomHex,sha256,hmac,code6,equal,adminIdentity} from './security.mjs';
 import {emailCode} from './mail.mjs';
-import {page,publicPage,clientJS,adminJS,adminPage,portalPage} from './ui.mjs';
+import {page,publicPage,clientJS,publicJS,adminJS,adminPage,portalPage} from './ui.mjs';
 
-const TEN=600, HOUR=3600, VERSION='publication-v1';
-const CONSENT='Wyrażam zgodę na publiczne udostępnienie mojego imienia i nazwiska, tytułu szkolenia, dat szkolenia, numeru i obrazu certyfikatu oraz plików PDF/PNG w serwisie Alleosterix. Wiem, że każdy posiadający link może je pobrać. Zgodę mogę wycofać w panelu; wycofanie nie usuwa już pobranych kopii ani wcześniejszych podglądów. / I consent to public disclosure of my name, training title and dates, credential number, image and PDF/PNG files in Alleosterix. Anyone with the link may download them. I may withdraw consent; withdrawal does not erase previously downloaded copies or cached previews.';
+const TEN=600, HOUR=3600, VERSION='publication-v2';
+const CONSENT='Wyrażam zgodę na publiczne udostępnienie mojego imienia i nazwiska, tytułu szkolenia, dat szkolenia, przypisanych umiejętności, numeru i obrazu certyfikatu oraz plików PDF/PNG w serwisie Alleosterix. Wiem, że każdy posiadający link może je pobrać. Zgodę mogę wycofać w panelu; wycofanie nie usuwa już pobranych kopii ani wcześniejszych podglądów. / I consent to public disclosure of my name, training title and dates, associated skills, credential number, image and PDF/PNG files in Alleosterix. Anyone with the link may download them. I may withdraw consent; withdrawal does not erase previously downloaded copies or cached previews.';
 const now=()=>Math.floor(Date.now()/1000);
 const validId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(s);
 const validEmail=s=>typeof s==='string'&&s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
@@ -20,7 +20,18 @@ const query=(env,sql,...params)=>env.DB.prepare(sql).bind(...params);
 const read=(env,sql,...params)=>query(env,sql,...params).first();
 const run=(env,sql,...params)=>query(env,sql,...params).run();
 const all=async(env,sql,...params)=>(await query(env,sql,...params).all()).results;
-const docHash=async(r)=>sha256(JSON.stringify([r.id,r.recipient,r.title_pl,r.title_en,r.hours,r.start,r.end,r.issued,JSON.parse(r.assets)]));
+export function parseSkills(raw){
+ if(raw==null||raw==='')return [];
+ if(typeof raw!=='string'||raw.length>1200)throw Error('Invalid skills');
+ const result=[],seen=new Set();
+ for(const v of raw.split(/[;\r\n]+/).map(x=>x.trim()).filter(Boolean)){
+  if(v.length>80||/[\x00-\x1f\x7f]/.test(v))throw Error('Invalid skill');
+  const key=v.toLowerCase();if(!seen.has(key)){seen.add(key);result.push(v)}
+ }
+ if(result.length>15)throw Error('Max 15 skills');
+ return result;
+}
+const docHash=async(r)=>sha256(JSON.stringify([r.id,r.recipient,r.title_pl,r.title_en,r.hours,r.start,r.end,r.issued,JSON.parse(r.assets),JSON.parse(r.skills)]));
 const cookie=(value='',max=HOUR)=>SESSION+'='+value+'; Path=/; Max-Age='+max+'; HttpOnly; Secure; SameSite=Strict';
 const getCookie=r=>r.headers.get('Cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith(SESSION+'='))?.slice(SESSION.length+1)||'';
 const cookieHash=async r=>{const t=getCookie(r);return /^[a-f0-9]{64}$/.test(t)?sha256(t):null};
@@ -52,7 +63,7 @@ async function verifyChallenge(env,id,code,purpose,scope=null){
  const claim=await run(env,'UPDATE otp SET consumed=1 WHERE id=? AND consumed=0 AND expires>?',id,now());
  if(claim.meta.changes!==1)return null;return row;
 }
-function safeCredential(r){return {id:r.id,recipient:r.recipient,title_pl:r.title_pl,title_en:r.title_en,hours:r.hours,start:r.start,end:r.end,issued:r.issued,status:r.status,public_slug:r.public_slug}}
+function safeCredential(r){return {id:r.id,recipient:r.recipient,title_pl:r.title_pl,title_en:r.title_en,hours:r.hours,start:r.start,end:r.end,issued:r.issued,status:r.status,skills:JSON.parse(r.skills),public_slug:r.public_slug}}
 function isOrigin(request,env){return request.headers.get('Origin')===env.PUBLIC_ORIGIN}
 function configured(env){return env.DB&&env.FILES&&env.PUBLIC_ORIGIN&&env.OTP_HMAC_KEY?.length>=32&&(env.MAIL_PROVIDER==='proton'?(env.SMTP_USER&&env.SMTP_TOKEN):(env.RESEND_API_KEY&&env.MAIL_FROM))}
 async function serveAsset(env,r,name,publicView=false){
@@ -69,7 +80,7 @@ async function admin(request,env,url){
  if(path==='/admin/'||path==='/admin')return html(adminPage());
  if(path==='/admin/client.js')return js(adminJS);
  if(path==='/api/admin/list'&&request.method==='GET'){
-  const rows=await all(env,'SELECT id,recipient,email,title_pl,status,public_slug,issued FROM credentials ORDER BY created DESC LIMIT 500');return reply({items:rows});
+  const rows=await all(env,'SELECT id,recipient,email,title_pl,status,public_slug,issued,skills FROM credentials ORDER BY created DESC LIMIT 500');return reply({items:rows});
  }
  if(path==='/api/admin/audit'&&request.method==='GET'){
   const id=url.searchParams.get('id');if(!validId(id))return fail('Invalid certificate');
@@ -82,10 +93,11 @@ async function admin(request,env,url){
   const email=cleanEmail(f.get('email')),recipient=String(f.get('recipient')||'').trim(),title_pl=String(f.get('title_pl')||'').trim(),title_en=String(f.get('title_en')||'').trim(),hours=Number(f.get('hours')),start=String(f.get('start')||''),end=String(f.get('end')||''),issued=String(f.get('issued')||'');
   if(!validId(id)||!validEmail(email)||!recipient||recipient.length>150||!title_pl||title_pl.length>260||!title_en||title_en.length>260||!Number.isFinite(hours)||hours<=0||hours>10000||![start,end,issued].every(s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s)||start>end||end>issued)return fail('Invalid certificate fields');
   if(await read(env,'SELECT id FROM credentials WHERE id=?',id))return fail('Certificate ID already exists',409);
+  let skills;try{skills=JSON.stringify(parseSkills(f.get('skills')))}catch(e){return fail(e.message)}
   const files={};for(const name of ASSET_NAMES){const file=f.get(name);if(!file||typeof file==='string'||file.size<8||file.size>10*1024*1024)return fail('Provide all 4 original assets, max 10 MB each');const bytes=await file.arrayBuffer();const b=new Uint8Array(bytes);const pdf=name.endsWith('.pdf');if(pdf?new TextDecoder().decode(b.slice(0,5))!=='%PDF-':![137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v))return fail('Invalid asset: '+name);files[name]={bytes,type:pdf?'application/pdf':'image/png',hash:await sha256(bytes)}}
   const assets={},version=randomHex(16);try{
    for(const [name,v] of Object.entries(files)){const key='credentials/'+id+'/'+version+'/'+name;await env.FILES.put(key,v.bytes,{httpMetadata:{contentType:v.type}});assets[name]={key,sha256:v.hash};}
-   await env.DB.batch([query(env,'INSERT INTO credentials(id,email,recipient,title_pl,title_en,hours,start,end,issued,status,assets,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,email,recipient,title_pl,title_en,hours,start,end,issued,'issued',JSON.stringify(assets),now()),event(env,id,'issued',identity)]);
+   await env.DB.batch([query(env,'INSERT INTO credentials(id,email,recipient,title_pl,title_en,hours,start,end,issued,status,assets,created,skills) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',id,email,recipient,title_pl,title_en,hours,start,end,issued,'issued',JSON.stringify(assets),now(),skills),event(env,id,'issued',identity)]);
   }catch(e){try{await Promise.all(Object.values(assets).map(a=>env.FILES.delete(a.key)))}catch{}throw e;}
   return reply({id,status:'issued'},201);
  }
@@ -106,6 +118,7 @@ async function handle(request,env){
  if(path==='/admin'||path.startsWith('/admin/')||path.startsWith('/api/admin/'))return admin(request,env,url);
  if(path==='/'||path==='/certificates/'||path==='/certificates')return html(portalPage());
  if(path==='/client.js')return js(clientJS);
+ if(path==='/public.js')return js(publicJS);
  const publicMatch=path.match(/^\/c\/([a-f0-9]{48})\/(?:((?:pl|en)\.(?:png|pdf)))?$/);
  if(publicMatch&&request.method==='GET'){
   const r=await read(env,'SELECT * FROM credentials WHERE public_slug=? AND status=?',publicMatch[1],'issued');if(!r)return html(page('Unavailable','<h1>Certyfikat niepubliczny lub niedostępny</h1>'),404);
@@ -145,13 +158,15 @@ async function handle(request,env){
    const hash=await docHash(r);if(!c||c.credential_id!==r.id||c.consent_version!==VERSION||c.document_hash!==hash)return fail('Nieprawidłowy lub wygasły kod.',401);
    const slug=randomHex(24);
    // Audit only if the conditional publication succeeded. D1 batch is atomic.
-   const update=query(env,'UPDATE credentials SET public_slug=? WHERE id=? AND status=? AND public_slug IS NULL AND assets=?',slug,r.id,'issued',r.assets);
+   const update=query(env,'UPDATE credentials SET public_slug=? WHERE id=? AND status=? AND public_slug IS NULL AND assets=? AND skills=?',slug,r.id,'issued',r.assets,r.skills);
    const audit=query(env,'INSERT INTO audit(id,credential_id,action,actor,at,consent_version,consent_text,document_hash) SELECT ?,id,?,?,?,?,?,? FROM credentials WHERE id=? AND public_slug=?',randomHex(24),'published','recipient:'+r.id,now(),VERSION,CONSENT,hash,r.id,slug);
    const result=await env.DB.batch([update,audit]);if(result[0].meta.changes!==1)return fail('Publication conflict',409);
    return reply({url:env.PUBLIC_ORIGIN+'/c/'+slug+'/'});
   }
   if(path==='/api/unpublish'&&request.method==='POST'){
-   await env.DB.batch([query(env,'UPDATE credentials SET public_slug=NULL WHERE id=?',r.id),query(env,'UPDATE otp SET consumed=1 WHERE credential_id=? AND purpose=?',r.id,'publish'),event(env,r.id,'withdrawn','recipient:'+r.id,VERSION,await docHash(r))]);return reply({ok:true});
+   if(!r.public_slug)return fail('Not published',409);
+   const audit=query(env,"INSERT INTO audit(id,credential_id,action,actor,at,consent_version,consent_text,document_hash) SELECT ?,a.credential_id,'withdrawn',?,?,a.consent_version,a.consent_text,a.document_hash FROM audit a JOIN credentials c ON c.id=a.credential_id WHERE a.credential_id=? AND a.action='published' AND c.public_slug=? ORDER BY a.at DESC,a.rowid DESC LIMIT 1",randomHex(24),'recipient:'+r.id,now(),r.id,r.public_slug);
+   await env.DB.batch([audit,query(env,'UPDATE credentials SET public_slug=NULL WHERE id=? AND public_slug=?',r.id,r.public_slug),query(env,'UPDATE otp SET consumed=1 WHERE credential_id=? AND purpose=?',r.id,'publish')]);return reply({ok:true});
   }
   return fail('Not found',404);
  }
